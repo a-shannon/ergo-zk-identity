@@ -58,25 +58,34 @@ object ZkIdentityContracts {
   // =================================================================================================
   val AnonymousCredentialGateScript: String =
     """{
-      |  // tokens(0): (gateNftId, 1L)
+      |  // tokens(0): (gateNftId, 1L) — strictly singleton (`tokens.size == 1`), pinned at `INPUTS(0)`
       |  // R4: Coll[GroupElement] — currently active accredited member public keys (<= maxRingSize)
       |  // R5: AvlTree (InsertOnly 0x01, key=32B blake2b256(nullifierPt.getEncoded), val=1B 0x01)
-      |  // R6: GroupElement — NUMS generator `scopeH` for the active application scope/epoch
-      |  // R7: GroupElement — accredited `issuerPk` (authorized to add/revoke members or rotate scope)
+      |  // R6: GroupElement — NUMS generator `scopeH` (!= identity, != G) for active scope/epoch
+      |  // R7: GroupElement — accredited `issuerPk` (!= identity)
       |  // R8: Coll(epochId, verifiedActions, totalRevocations)
-      |  val hasNft      = SELF.tokens.size > 0 && SELF.tokens(0)._1 == gateNftId && SELF.tokens(0)._2 == 1L
+      |  val hasNft      = SELF.tokens.size == 1 && SELF.tokens(0)._1 == gateNftId && SELF.tokens(0)._2 == 1L
+      |  val pinnedIn0   = INPUTS(0).id == SELF.id
       |  val activeRing  = SELF.R4[Coll[GroupElement]].get
       |  val nullifiers  = SELF.R5[AvlTree].get
       |  val scopeH      = SELF.R6[GroupElement].get
       |  val issuerPk    = SELF.R7[GroupElement].get
       |  val meta        = SELF.R8[Coll[Long]].get
+      |  val identityPt  = groupGenerator.exp(0.toBigInt)
       |
-      |  val stateOk     = hasNft && meta.size == 3 && OUTPUTS.size >= 1
       |  val epochId     = meta(0)
       |  val actions     = meta(1)
       |  val revocations = meta(2)
-      |  val identityPt  = groupGenerator.exp(0.toBigInt)
+      |  val maxCounter  = 1000000000000L
+      |  val avlOk       = nullifiers.enabledOperations == 1.toByte && nullifiers.keyLength == 32 && nullifiers.valueLengthOpt.getOrElse(0) == 1
+      |  val keysOk      = scopeH != identityPt && scopeH != groupGenerator && issuerPk != identityPt
+      |  val metaOk      =
+      |    meta.size == 3 &&
+      |    epochId >= 0L && epochId < maxCounter &&
+      |    actions >= 0L && actions < maxCounter &&
+      |    revocations >= 0L && revocations < maxCounter
       |
+      |  val stateOk     = hasNft && pinnedIn0 && avlOk && keysOk && metaOk && OUTPUTS.size >= 1
       |  val succ        = OUTPUTS(0)
       |  val succCoreOk  =
       |    stateOk &&
@@ -86,27 +95,31 @@ object ZkIdentityContracts {
       |    succ.R4[Coll[GroupElement]].isDefined &&
       |    succ.R5[AvlTree].isDefined &&
       |    succ.R6[GroupElement].isDefined &&
-      |    succ.R7[GroupElement].getOrElse(identityPt) == issuerPk &&
+      |    succ.R7[GroupElement].isDefined &&
+      |    succ.R7[GroupElement].get == issuerPk &&
       |    succ.R8[Coll[Long]].isDefined
       |
       |  val mode        = getVar[Long](0).getOrElse(-1L)
-      |  val nullifierPt = getVar[GroupElement](1).getOrElse(identityPt)
-      |  val insertProof = getVar[Coll[Byte]](2).getOrElse(Coll[Byte]())
+      |  val nfOpt       = getVar[GroupElement](1)
+      |  val nullifierPt = nfOpt.getOrElse(identityPt)
       |
       |  // Branch 0: Anonymous Scoped Credential Verification (1-of-N proveDHTuple + InsertOnly AVL+ + R4/R5 Receipt)
-      |  val useStateOk = if (succCoreOk && mode == 0L && activeRing.size >= 1 && OUTPUTS.size >= 2) {
-      |    val receiptOut  = OUTPUTS(1)
-      |    val payloadHash = receiptOut.R4[Coll[Byte]].getOrElse(Coll[Byte]())
-      |    val boundBoxId  = receiptOut.R5[Coll[Byte]].getOrElse(Coll[Byte]())
-      |    val paramsOk    = nullifierPt != identityPt && payloadHash.size == 32 && boundBoxId == SELF.id
-      |    if (paramsOk) {
-      |      val nfKey     = blake2b256(nullifierPt.getEncoded)
-      |      val nextTreeO = nullifiers.insert(Coll((nfKey, Coll(1.toByte))), insertProof)
-      |      nextTreeO.isDefined &&
-      |      succ.R4[Coll[GroupElement]].get == activeRing &&
-      |      succ.R5[AvlTree].get == nextTreeO.get &&
-      |      succ.R6[GroupElement].get == scopeH &&
-      |      succ.R8[Coll[Long]].get == Coll(epochId, actions + 1L, revocations)
+      |  val useStateOk = if (succCoreOk && mode == 0L && nfOpt.isDefined && activeRing.size >= 1 && OUTPUTS.size >= 2) {
+      |    val proofOpt   = getVar[Coll[Byte]](2)
+      |    val receiptOut = OUTPUTS(1)
+      |    val payloadOpt = receiptOut.R4[Coll[Byte]]
+      |    val boundOpt   = receiptOut.R5[Coll[Byte]]
+      |    if (proofOpt.isDefined && payloadOpt.isDefined && boundOpt.isDefined) {
+      |      val paramsOk = nullifierPt != identityPt && payloadOpt.get.size == 32 && boundOpt.get == SELF.id
+      |      if (paramsOk) {
+      |        val nfKey     = blake2b256(nullifierPt.getEncoded)
+      |        val nextTreeO = nullifiers.insert(Coll((nfKey, Coll(1.toByte))), proofOpt.get)
+      |        nextTreeO.isDefined &&
+      |        succ.R4[Coll[GroupElement]].get == activeRing &&
+      |        succ.R5[AvlTree].get == nextTreeO.get &&
+      |        succ.R6[GroupElement].get == scopeH &&
+      |        succ.R8[Coll[Long]].get == Coll(epochId, actions + 1L, revocations)
+      |      } else false
       |    } else false
       |  } else false
       |
@@ -128,10 +141,11 @@ object ZkIdentityContracts {
       |    nextMeta.size == 3 &&
       |    nextMeta(0) == epochId &&
       |    nextMeta(1) == actions &&
-      |    nextMeta(2) >= revocations
+      |    nextMeta(2) >= revocations &&
+      |    nextMeta(2) <= revocations + maxRingSize.toLong
       |  } else false
       |
-      |  // Branch 2: Accredited Issuer Rotates to a Fresh Unlinkable Scope Epoch (enforces canonical empty AVL+ tree!)
+      |  // Branch 2: Accredited Issuer Rotates to a Fresh Unlinkable Scope Epoch (enforces full canonical empty AVL+ schema!)
       |  val issuerRotateOk = if (succCoreOk && mode == 2L) {
       |    val nextTree   = succ.R5[AvlTree].get
       |    val nextScopeH = succ.R6[GroupElement].get
@@ -142,6 +156,7 @@ object ZkIdentityContracts {
       |    nextTree.digest == emptyAvlDigest &&
       |    nextTree.enabledOperations == 1.toByte &&
       |    nextTree.keyLength == 32 &&
+      |    nextTree.valueLengthOpt.getOrElse(0) == 1 &&
       |    succ.R8[Coll[Long]].get == Coll(epochId + 1L, actions, revocations)
       |  } else false
       |
@@ -153,39 +168,51 @@ object ZkIdentityContracts {
   // =================================================================================================
   val WhistleblowerDeadDropScript: String =
     """{
-      |  // R4: Coll[GroupElement] — published organization member ring (verified insiders)
-      |  // R5: GroupElement — unique NUMS generator `dropScopeH` for this dead-drop bounty
-      |  // R6: Coll[Byte] — `sponsorPayHash` = blake2b256(sponsorPropBytes)
+      |  // R4: Coll[GroupElement] — published organization member ring (1..32 verified insiders, non-identity)
+      |  // R5: GroupElement — unique NUMS generator `dropScopeH` (!= identity, != G) for this dead-drop bounty
+      |  // R6: Coll[Byte] — `sponsorPayHash` = 32B blake2b256(sponsorPropBytes)
       |  // R7: Coll(expiryHeight, minArchiveFee, maxRefundMinerFee)
       |  val orgRing        = SELF.R4[Coll[GroupElement]].get
       |  val dropScopeH     = SELF.R5[GroupElement].get
       |  val sponsorPayHash = SELF.R6[Coll[Byte]].get
       |  val cfg            = SELF.R7[Coll[Long]].get
+      |  val identityPt     = groupGenerator.exp(0.toBigInt)
       |
-      |  val cfgOk          = cfg.size == 3 && OUTPUTS.size >= 1
+      |  val pinnedIn0      = INPUTS(0).id == SELF.id
       |  val expiryHeight   = cfg(0)
       |  val minArchiveFee  = cfg(1)
       |  val maxRefundFee   = cfg(2)
-      |  val identityPt     = groupGenerator.exp(0.toBigInt)
+      |  val cfgOk          =
+      |    pinnedIn0 &&
+      |    cfg.size == 3 &&
+      |    sponsorPayHash.size == 32 &&
+      |    dropScopeH != identityPt && dropScopeH != groupGenerator &&
+      |    orgRing.size >= 1 && orgRing.size <= 32 &&
+      |    !(orgRing.exists({ (p: GroupElement) => p == identityPt })) &&
+      |    expiryHeight > 0L && expiryHeight <= 1000000000L &&
+      |    minArchiveFee >= 100000L && minArchiveFee < SELF.value &&
+      |    maxRefundFee >= 0L && maxRefundFee < SELF.value && maxRefundFee <= 100000000L &&
+      |    OUTPUTS.size >= 1
       |
       |  val mode           = getVar[Long](0).getOrElse(1L)
-      |  val insiderKI      = getVar[GroupElement](1).getOrElse(identityPt)
+      |  val kiOpt          = getVar[GroupElement](1)
+      |  val insiderKI      = kiOpt.getOrElse(identityPt)
       |
       |  // Branch 0: Anonymous Verified-Insider Leak Submission & Bounty Claim
       |  //   OUTPUTS(0): immutable leak commitment anchor delivered to sponsorPayHash
       |  //               R4 = 32B leakDossierHash, R5 = SELF.id (anti-double-satisfaction), R6 = insiderKeyImage
       |  //   OUTPUTS(1): whistleblower bounty payout to ANY fresh address (no link to org identity!)
-      |  val leakStateOk = if (cfgOk && mode == 0L && HEIGHT < expiryHeight && orgRing.size >= 1 && OUTPUTS.size >= 2) {
-      |    val archiveOut  = OUTPUTS(0)
-      |    val dossierHash = archiveOut.R4[Coll[Byte]].getOrElse(Coll[Byte]())
-      |    val boundSelfId = archiveOut.R5[Coll[Byte]].getOrElse(Coll[Byte]())
-      |    val taggedKI    = archiveOut.R6[GroupElement].getOrElse(identityPt)
+      |  val leakStateOk = if (cfgOk && mode == 0L && kiOpt.isDefined && HEIGHT.toLong < expiryHeight && OUTPUTS.size >= 2) {
+      |    val archiveOut = OUTPUTS(0)
+      |    val dOpt       = archiveOut.R4[Coll[Byte]]
+      |    val bOpt       = archiveOut.R5[Coll[Byte]]
+      |    val tOpt       = archiveOut.R6[GroupElement]
       |    insiderKI != identityPt &&
       |    archiveOut.value >= minArchiveFee &&
       |    blake2b256(archiveOut.propositionBytes) == sponsorPayHash &&
-      |    dossierHash.size == 32 &&
-      |    boundSelfId == SELF.id &&
-      |    taggedKI == insiderKI
+      |    dOpt.isDefined && dOpt.get.size == 32 &&
+      |    bOpt.isDefined && bOpt.get == SELF.id &&
+      |    tOpt.isDefined && tOpt.get == insiderKI
       |  } else false
       |
       |  val insiderRingProp =
@@ -196,11 +223,12 @@ object ZkIdentityContracts {
       |    } else sigmaProp(false)
       |
       |  // Branch 1: Permissionless Sponsor Expiry Refund (0 context vars, 0 signatures needed!)
-      |  val isRefund = if (cfgOk && mode == 1L && HEIGHT >= expiryHeight) {
+      |  val isRefund = if (cfgOk && mode == 1L && HEIGHT.toLong >= expiryHeight) {
       |    val refundOut = OUTPUTS(0)
       |    refundOut.value >= SELF.value - maxRefundFee &&
       |    blake2b256(refundOut.propositionBytes) == sponsorPayHash &&
-      |    refundOut.R4[Coll[Byte]].getOrElse(Coll[Byte]()) == SELF.id
+      |    refundOut.R4[Coll[Byte]].isDefined &&
+      |    refundOut.R4[Coll[Byte]].get == SELF.id
       |  } else false
       |
       |  insiderRingProp || sigmaProp(isRefund)

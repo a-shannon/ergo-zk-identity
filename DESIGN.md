@@ -19,7 +19,7 @@ Traditional anonymous credential protocols (Semaphore, Rate-Limiting Nullifiers)
 
 ---
 
-## 2. `AnonymousCredentialGate` (`755 B`) State Machine
+## 2. `AnonymousCredentialGate` (`953 B`) State Machine
 
 | Register / Token | Type | Meaning |
 | :--- | :--- | :--- |
@@ -34,11 +34,11 @@ Traditional anonymous credential protocols (Semaphore, Rate-Limiting Nullifiers)
 - **Strict 1-Action-Per-Scope:** `R5` uses `AvlTreeFlags.InsertOnly (0x01)`. Duplicate insertion of `Blake2b256(N.getEncoded)` fails at the AVL+ verifier layer.
 - **Anti-Double-Satisfaction:** Every `mode == 0L` credential proof requires an explicit receipt output `OUTPUTS(1)` with a 32-byte `R4` payload hash and `R5 == SELF.id`, preventing a single transaction from reusing one receipt across two credential gates.
 - **Instant Cryptographic Revocation (`mode == 1L`):** `proveDlog(issuerPk)` updates `R4` while **strictly preserving `R5` and `R6`** (the issuer cannot erase used nullifiers mid-epoch). Removing a compromised `pk` immediately blocks that key from forming any future `proveDHTuple` proof.
-- **Canonical Empty-Tree Scope Rotation (`mode == 2L`):** Rotating to a fresh `nextScopeH != scopeH` requires `nextTree.digest == emptyAvlDigest && nextTree.enabledOperations == 1 && nextTree.keyLength == 32`, preventing a malicious issuer from sneaking pre-inserted nullifiers into the new epoch.
+- **Canonical Empty-Tree Scope Rotation (`mode == 2L`):** Rotating to a fresh `nextScopeH != scopeH` requires `nextTree.digest == emptyAvlDigest && nextTree.enabledOperations == 1 && nextTree.keyLength == 32 && nextTree.valueLengthOpt.getOrElse(0) == 1`, preventing both pre-poisoned nullifiers and `valueLengthOpt` schema-mismatch bricking.
 
 ---
 
-## 3. `WhistleblowerDeadDrop` (`311 B`) Escrow
+## 3. `WhistleblowerDeadDrop` (`469 B`) Escrow
 
 | Register | Type | Meaning |
 | :--- | :--- | :--- |

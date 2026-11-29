@@ -23,12 +23,16 @@ On **Ergo**, Sigma protocols are built directly into consensus. By pairing a per
 
 ---
 
-## Contracts & Measured Benchmarks (`sigma-state 6.0.3` / `ergo-6.0.3.jar`)
+## Contracts & Measured Benchmarks (`sigma-state 6.0.3`)
 
-| Contract | Purpose | ErgoTree Size | Measured Execution Cost (1M Block Limit) |
-| :--- | :--- | :---: | :--- |
-| **`AnonymousCredentialGate`** | Singleton revocable credential ring (`R4`), `InsertOnly (0x01)` AVL+ scoped nullifiers (`R5`), NUMS `scopeH` (`R6`), accredited `issuerPk` (`R7`), and epoch rotation enforcing canonical empty AVL+ digest (`emptyAvlDigest`). | **755 B** | **6,253** (`0.63%`, `448 B` 1-of-8 proof) · Revoke: **918** (`0.09%`) · Scope Rotate: **826** (`0.08%`) · Epoch 2 Unlinkable (1-of-7): **5,534** (`0.55%`, `392 B` proof) |
-| **`WhistleblowerDeadDrop`** | Bounty-funded anonymous verified-insider leak escrow. Any verified member of an organization's published ring (`R4`) commits a 32-byte encrypted dossier hash (`R4`) + `SELF.id` receipt (`R5`) + insider key-image (`R6`) to the sponsor's archive inbox (`OUTPUTS(0)`) and routes the ERG bounty to any fresh address (`OUTPUTS(1)`). Permissionless 0-sig sponsor refund after `expiryHeight`. | **311 B** | **6,079** (`0.61%`, `448 B` 1-of-8 proof) · Expiry Refund: **204** (`0.02%`, **0 B proof / 0 sigs!**) |
+| Contract | Purpose | ErgoTree Size | Worst-Case `ErgoBox` | Measured Execution Cost (1M Block Limit) |
+| :--- | :--- | :---: | :---: | :--- |
+| **`AnonymousCredentialGate`** | Singleton revocable credential ring (`R4`), `InsertOnly (0x01)` AVL+ scoped nullifiers (`R5`, full schema `keyLen=32, valLen=Some(1)`), non-`G`/non-identity NUMS `scopeH` (`R6`), accredited `issuerPk` (`R7`), `INPUTS(0)` pinning, and epoch rotation enforcing full canonical empty AVL+ schema. | **953 B** | **1,675 B** (`<= 4,096 B`) | **6,388** (`0.64%`, `448 B` 1-of-8 proof) · Revoke: **1,052** (`0.11%`) · Scope Rotate: **957** (`0.10%`) · Epoch 2 Unlinkable (1-of-7): **5,669** (`0.57%`, `392 B` proof) |
+| **`WhistleblowerDeadDrop`** | Bounty-funded anonymous verified-insider leak escrow. Any verified member of an organization's non-identity ring (`R4`) with non-`G`/non-identity `dropScopeH` commits a 32-byte encrypted dossier hash (`R4`) + `SELF.id` receipt (`R5`) + insider key-image (`R6`) to the sponsor's archive inbox (`OUTPUTS(0)`) and routes the ERG bounty to any fresh address (`OUTPUTS(1)`). Permissionless 0-sig sponsor refund after `expiryHeight` with bounded `maxRefundFee < SELF.value`. | **469 B** | **1,126 B** (`<= 4,096 B`) | **6,301** (`0.63%`, `448 B` 1-of-8 proof) · Expiry Refund: **483** (`0.05%`, **0 B proof / 0 sigs!**) |
+
+> **8-Gate Hardening & Scaling Benchmarks:**
+> - **AST Verification (`ErgoTreeAstAnalyzer`):** `0 ERROR(s)` across both compiled contracts (`7/7` tests passing).
+> - **`AvlTree` Scaling (1-of-8 `AnonymousCredentialGate` Action):** `N=1`: `102 B` proof / `144 B` ContextExt / `6,388` cost (`0.64%`); `N=100`: `306 B` proof / `349 B` ContextExt / `6,401` cost (`0.64%`); `N=1,000`: `443 B` proof / `486 B` ContextExt / `6,409` cost (`0.64%`).
 
 ---
 
